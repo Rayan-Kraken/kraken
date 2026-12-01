@@ -222,5 +222,12 @@ jobs:
           git commit -m "deploy(dev): ${GITHUB_REPOSITORY#*/}@${GITHUB_SHA::7}" \
                      -m "Source : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" \
                      -m "Run : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          git push origin HEAD:main
+          # Plusieurs jobs peuvent déployer en même temps : chacun ne touche que ses
+          # propres fichiers, un rebase suffit donc si main a avancé entre-temps.
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:main && break
+            [ "$attempt" -eq 5 ] && { echo "ERREUR : push vers deployments impossible" >&2; exit 1; }
+            sleep $((attempt * 3))
+            git pull --rebase origin main
+          done
           git diff --stat HEAD~1 >> "$GITHUB_STEP_SUMMARY"
