@@ -1,0 +1,68 @@
+# CI de la plateforme elle-même : tests des scripts, images des 3 types sur les exemples,
+# puis publication des images de base (ONBUILD) sur main.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q --junitxml=reports/junit.xml
+      - name: Schéma du manifeste valide sur les exemples
+        run: for m in examples/*/kraken.yml; do python scripts/render_dag.py --check "$m"; done
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report
+          path: reports/junit.xml
+
+  images:
+    needs: lint-test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        type: [python, dbt, notebook]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Détection sur l'exemple
+        run: test "$(python scripts/detect.py examples/${{ matrix.type }}-job)" = "${{ matrix.type }}"
+      - name: Image standalone sur l'exemple, puis exécution
+        run: |
+          cp images/.dockerignore examples/${{ matrix.type }}-job/.dockerignore
+          docker build -f images/${{ matrix.type }}/Dockerfile.standalone \
+            --build-context kraken=images -t example-${{ matrix.type }} examples/${{ matrix.type }}-job
+          docker run --rm example-${{ matrix.type }}
+      - name: Image de base (ONBUILD)
+        run: docker build -f images/${{ matrix.type }}/Dockerfile.base -t base-${{ matrix.type }} images
+      - name: Publier l'image de base
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kraken-${{ matrix.type }}-base"
+          docker tag base-${{ matrix.type }} "$image:$GITHUB_SHA"
+          docker push "$image:$GITHUB_SHA"

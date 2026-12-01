@@ -1,0 +1,25 @@
+# Image d'un job notebook, construite depuis la racine du dépôt de job.
+# Contrat : main.ipynb (+ requirements.txt facultatif), exécuté par papermill.
+# Le notebook exécuté (avec ses sorties) est écrit dans $OUTPUT_DIR : c'est la preuve du run.
+FROM python:3.12-slim
+
+ARG PAPERMILL_VERSION=2.6.0
+ARG IPYKERNEL_VERSION=6.29.5
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OUTPUT_DIR=/app/output
+
+RUN pip install --no-cache-dir "papermill==${PAPERMILL_VERSION}" "ipykernel==${IPYKERNEL_VERSION}"
+
+WORKDIR /app
+RUN useradd --create-home --uid 1000 app
+
+# requirements.txt est facultatif : le joker évite l'échec du COPY s'il est absent.
+COPY requirement[s].txt ./
+RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; fi
+
+COPY --chown=app:app . .
+RUN mkdir -p "$OUTPUT_DIR" && chown app:app "$OUTPUT_DIR"
+
+USER app
+CMD ["sh", "-c", "papermill --log-output main.ipynb \"$OUTPUT_DIR/main.out.ipynb\""]

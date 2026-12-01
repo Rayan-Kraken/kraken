@@ -1,0 +1,17 @@
+# À copier dans <dépôt de job>/.github/workflows/ci.yml : c'est tout ce qu'un job a besoin.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  kraken:
+    uses: Rxyan1/Kraken-repo/.github/workflows/kraken.yml@main
+    secrets:
+      KRAKEN_DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}

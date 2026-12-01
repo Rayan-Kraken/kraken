@@ -1,0 +1,21 @@
+# Image de base ONBUILD pour les jobs notebook (papermill).
+FROM python:3.12-slim
+
+ARG PAPERMILL_VERSION=2.6.0
+ARG IPYKERNEL_VERSION=6.29.5
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OUTPUT_DIR=/app/output
+
+RUN pip install --no-cache-dir "papermill==${PAPERMILL_VERSION}" "ipykernel==${IPYKERNEL_VERSION}"
+
+WORKDIR /app
+RUN useradd --create-home --uid 1000 app
+
+ONBUILD COPY requirement[s].txt ./
+ONBUILD RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; fi
+ONBUILD COPY --chown=app:app . .
+ONBUILD RUN mkdir -p "$OUTPUT_DIR" && chown app:app "$OUTPUT_DIR"
+ONBUILD USER app
+
+CMD ["sh", "-c", "papermill --log-output main.ipynb \"$OUTPUT_DIR/main.out.ipynb\""]

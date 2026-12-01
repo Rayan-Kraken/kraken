@@ -1,0 +1,226 @@
+# Workflow réutilisable Kraken : appelé par chaque dépôt de job.
+#   detect → lint-test → build-push (GHCR, tag = SHA) → deploy-dev (DAG dans deployments)
+# Il tourne dans le contexte de l'appelant : checkout, github.repository et github.sha
+# sont ceux du dépôt de job ; les permissions viennent de l'appelant.
+name: kraken
+
+on:
+  workflow_call:
+    inputs:
+      kraken-repo:
+        description: Dépôt de la plateforme (scripts, images, schéma)
+        type: string
+        default: Rxyan1/Kraken-repo
+      kraken-ref:
+        description: Version de la plateforme à utiliser
+        type: string
+        default: main
+      deployments-repo:
+        description: Dépôt GitOps lu par Airflow (git-sync)
+        type: string
+        default: Rxyan1/deployments
+      python-version:
+        type: string
+        default: "3.12"
+    secrets:
+      KRAKEN_DEPLOY_KEY:
+        description: Clé SSH privée avec droit d'écriture sur le dépôt deployments
+        required: false
+    outputs:
+      image:
+        description: Image poussée, épinglée par digest
+        value: ${{ jobs.build-push.outputs.image }}
+
+env:
+  KRAKEN_DIR: .kraken
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      type: ${{ steps.detect.outputs.type }}
+      has-dockerfile: ${{ steps.files.outputs.has-dockerfile }}
+      has-manifest: ${{ steps.files.outputs.has-manifest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.kraken-repo }}
+          ref: ${{ inputs.kraken-ref }}
+          path: ${{ env.KRAKEN_DIR }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Détecter le type de job
+        id: detect
+        run: python "$KRAKEN_DIR/scripts/detect.py" .
+      - name: Fichiers optionnels
+        id: files
+        run: |
+          echo "has-dockerfile=$([ -f Dockerfile ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has-manifest=$([ -f kraken.yml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Valider le manifeste kraken.yml
+        if: steps.files.outputs.has-manifest == 'true'
+        run: |
+          pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
+          python "$KRAKEN_DIR/scripts/render_dag.py" --check kraken.yml
+      - name: Résumé
+        run: |
+          {
+            echo "### Kraken"
+            echo "- Type détecté : \`${{ steps.detect.outputs.type }}\`"
+            echo "- Dockerfile du job : ${{ steps.files.outputs.has-dockerfile }}"
+            echo "- Manifeste kraken.yml : ${{ steps.files.outputs.has-manifest }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  lint-test:
+    needs: detect
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.kraken-repo }}
+          ref: ${{ inputs.kraken-ref }}
+          path: ${{ env.KRAKEN_DIR }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Lint et tests (${{ needs.detect.outputs.type }})
+        run: bash "$KRAKEN_DIR/scripts/lint_test.sh" "${{ needs.detect.outputs.type }}" "$KRAKEN_DIR"
+      - name: Publier les rapports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report
+          path: reports/
+          if-no-files-found: ignore
+
+  build-push:
+    needs: [detect, lint-test]
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.kraken-repo }}
+          ref: ${{ inputs.kraken-ref }}
+          path: ${{ env.KRAKEN_DIR }}
+      - name: Préparer le build
+        env:
+          JOB_TYPE: ${{ needs.detect.outputs.type }}
+          HAS_DOCKERFILE: ${{ needs.detect.outputs.has-dockerfile }}
+        run: |
+          # GHCR refuse les majuscules.
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          if [ "$HAS_DOCKERFILE" = "true" ]; then
+            echo "DOCKERFILE=Dockerfile" >> "$GITHUB_ENV"
+          else
+            echo "DOCKERFILE=$KRAKEN_DIR/images/$JOB_TYPE/Dockerfile.standalone" >> "$GITHUB_ENV"
+          fi
+          # Contexte minimal : .dockerignore de Kraken si le job n'en a pas, et jamais .kraken.
+          if [ -f .dockerignore ]; then
+            printf '\n.kraken\n' >> .dockerignore
+          else
+            cp "$KRAKEN_DIR/images/.dockerignore" .dockerignore
+          fi
+      - uses: docker/setup-buildx-action@v3
+      - name: Connexion à GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build (et push sur main)
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ env.DOCKERFILE }}
+          build-contexts: kraken=${{ env.KRAKEN_DIR }}/images
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            io.kraken.job-type=${{ needs.detect.outputs.type }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Référence de l'image
+        id: ref
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "image=$IMAGE@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+          echo "Image : \`$IMAGE@${{ steps.build.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-dev:
+    needs: [detect, build-push]
+    if: github.ref == 'refs/heads/main' && needs.detect.outputs.has-manifest == 'true'
+    runs-on: ubuntu-latest
+    # Deux déploiements du même job ne se croisent jamais.
+    concurrency:
+      group: kraken-deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.kraken-repo }}
+          ref: ${{ inputs.kraken-ref }}
+          path: ${{ env.KRAKEN_DIR }}
+      - name: Garde-fous
+        env:
+          DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "ERREUR : le secret KRAKEN_DEPLOY_KEY est absent ou n'est pas transmis par l'appelant (secrets:)." >&2
+            exit 1
+          fi
+          # Relancer un vieux run n'est pas un rollback : on ne déploie que le dernier commit de main.
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "ERREUR : $GITHUB_SHA n'est pas le dernier commit de main ($head). Pour revenir en arrière, fais un git revert." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.deployments-repo }}
+          ssh-key: ${{ secrets.KRAKEN_DEPLOY_KEY }}
+          path: .deployments
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Générer le DAG
+        env:
+          IMAGE: ${{ needs.build-push.outputs.image }}
+          JOB_TYPE: ${{ needs.detect.outputs.type }}
+        run: |
+          pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
+          job="${GITHUB_REPOSITORY#*/}"
+          python "$KRAKEN_DIR/scripts/render_dag.py" \
+            --manifest kraken.yml \
+            --job "${job,,}" \
+            --type "$JOB_TYPE" \
+            --image "$IMAGE" \
+            --commit "$GITHUB_SHA" \
+            --source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --env dev \
+            --output-dir .deployments/dags
+      - name: Committer dans deployments
+        working-directory: .deployments
+        run: |
+          git config user.name "kraken-ci"
+          git config user.email "kraken-ci@users.noreply.github.com"
+          git add dags
+          if git diff --cached --quiet; then
+            echo "DAG inchangé, rien à déployer."
+            exit 0
+          fi
+          git commit -m "deploy(dev): ${GITHUB_REPOSITORY#*/}@${GITHUB_SHA::7}" \
+                     -m "Source : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" \
+                     -m "Run : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          git push origin HEAD:main
+          git diff --stat HEAD~1 >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,5 @@
+name: kraken_example
+version: "1.0.0"
+profile: kraken
+model-paths: ["models"]
+seed-paths: ["seeds"]

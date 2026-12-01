@@ -1,0 +1,21 @@
+# Image de base ONBUILD pour les jobs python.
+# Publiée par la CI de kraken : ghcr.io/<owner>/kraken-python-base:<sha>
+# Un dépôt de job qui veut son propre Dockerfile peut se limiter à :
+#   FROM ghcr.io/<owner>/kraken-python-base:<sha>
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OUTPUT_DIR=/app/output
+
+WORKDIR /app
+RUN useradd --create-home --uid 1000 app
+
+# Exécutées au build de l'image enfant, dans le contexte du dépôt de job.
+ONBUILD COPY requirements.txt .
+ONBUILD RUN pip install --no-cache-dir -r requirements.txt
+ONBUILD COPY --chown=app:app . .
+ONBUILD RUN mkdir -p "$OUTPUT_DIR" && chown app:app "$OUTPUT_DIR"
+ONBUILD USER app
+
+CMD ["python", "-m", "app.main"]

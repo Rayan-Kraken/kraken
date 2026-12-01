@@ -1,0 +1,20 @@
+# Image d'un job python, construite depuis la racine du dépôt de job (sans Dockerfile).
+# Contrat : requirements.txt + app/main.py, lancé par `python -m app.main`.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OUTPUT_DIR=/app/output
+
+WORKDIR /app
+RUN useradd --create-home --uid 1000 app
+
+# Dépendances avant le code : la couche pip reste en cache tant que requirements.txt ne change pas.
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY --chown=app:app . .
+RUN mkdir -p "$OUTPUT_DIR" && chown app:app "$OUTPUT_DIR"
+
+USER app
+CMD ["python", "-m", "app.main"]

@@ -1,0 +1,5 @@
+station_id,name,bikes_available,docks_available
+1,Victoire,5,5
+2,Quinconces,0,10
+3,Gare,10,0
+4,Vide,0,0

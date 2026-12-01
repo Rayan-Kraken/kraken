@@ -1,0 +1,8 @@
+version: 2
+models:
+  - name: station_fill_rate
+    columns:
+      - name: station_id
+        data_tests: [not_null, unique]
+      - name: fill_rate
+        data_tests: [not_null]
