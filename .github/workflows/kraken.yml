@@ -204,6 +204,9 @@ jobs:
         run: |
           git config user.name "kraken-ci"
           git config user.email "kraken-ci@users.noreply.github.com"
+          # Ancien emplacement (un seul DAG par job, Lab 3b) : remplacé par dags/<env>/.
+          job="${GITHUB_REPOSITORY#*/}"
+          git rm -q --ignore-unmatch "dags/${job,,}.py"
           git add dags
           if git diff --cached --quiet; then
             echo "DAG inchangé, rien à déployer."
