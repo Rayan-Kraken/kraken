@@ -47,7 +47,7 @@ Mode **pull** (GitOps) : la CI ne se connecte jamais à Airflow. Elle écrit l'�
 |---|---|---|
 | `kraken` | plateforme : workflow réutilisable, scripts, images, schéma, Airflow, docs | PR + CI verte |
 | `deployments` | état déployé : uniquement les DAGs générés par la CI | **la CI seule** (deploy keys en bypass du ruleset) ; humains par PR |
-| `kraken-sample-*` | dépôts de jobs (python, dbt, notebook + variantes cassées) | PR + checks `kraken / lint-test` et `kraken / build-push` |
+| `kraken-sample-*` | dépôts de jobs (python, dbt, notebook + variantes cassées) | PR + checks `kraken / detect`, `kraken / lint-test` et `kraken / build-push` |
 
 ## Étapes du pipeline
 
