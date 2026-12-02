@@ -85,9 +85,9 @@ Dans `kraken` : chaque PR et push sur `main` lance `ci.yml` (tests des scripts, 
 | Champ | Type | Obligatoire | Défaut | Dans le DAG |
 |---|---|---|---|---|
 | `schedule` | cron à 5 champs ou `@daily`… (UTC) | oui | — | `schedule` |
-| `retries` | entier 0–10 | non | 0 | `default_args.retries` |
-| `retry_delay_minutes` | entier 1–1440 | non | 5 | `default_args.retry_delay` |
-| `timeout_minutes` | entier 1–1440 | non | 60 | `execution_timeout` |
+| `retries` | entier ≥ 0 | non | 0 | `default_args.retries` |
+| `retry_delay_minutes` | entier ≥ 1 | non | 5 | `default_args.retry_delay` |
+| `timeout_minutes` | entier ≥ 1 | non | 60 | `execution_timeout` |
 | `env` | map `NOM: "valeur"` (non secrète) | non | `{}` | `environment` du conteneur |
 
 Validé dans `detect` contre `schema/kraken.schema.json` (+ bornes de chaque champ cron). Les secrets vont dans les Connections / Variables Airflow, jamais dans le dépôt ni le manifeste.

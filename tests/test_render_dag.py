@@ -19,6 +19,13 @@ def test_defaults_are_applied(tmp_path):
                  "timeout_minutes": 60, "env": {}}
 
 
+def test_no_upper_bound(tmp_path):
+    # Sujet : retries >= 0, durées > 0, sans maximum.
+    m = load_manifest(write(tmp_path, 'schedule: "0 6 * * *"\nretries: 12\n'
+                                      'retry_delay_minutes: 2000\ntimeout_minutes: 1500\n'))
+    assert (m["retries"], m["retry_delay_minutes"], m["timeout_minutes"]) == (12, 2000, 1500)
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [
@@ -28,7 +35,7 @@ def test_defaults_are_applied(tmp_path):
         ('schedule: "0 25 * * *"\n', "hors de 0-23"),
         ('schedule: "61 6 * * *"\n', "hors de 0-59"),
         ('schedule: "0 6 * * *"\ntimeout_minutes: 0\n',
-         "timeout_minutes doit être un entier entre 1 et 1440 (reçu 0)"),
+         "timeout_minutes doit être un entier >= 1 (reçu 0)"),
         ('schedule: "0 6 * * *"\nretries: "deux"\n', "retries"),
         ('schedule: "0 6 * * *"\nfoo: 1\n', "foo"),
         ('schedule: "0 6 * * *"\nenv:\n  bad-name: x\n', "bad-name"),
