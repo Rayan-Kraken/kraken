@@ -13,5 +13,7 @@ permissions:
 jobs:
   kraken:
     uses: Rayan-Kraken/kraken/.github/workflows/kraken.yml@main
-    secrets:
-      KRAKEN_DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}
+    # inherit : le workflow reçoit KRAKEN_DEPLOY_KEY (secret du dépôt) et, dans le job
+    # deploy-prod après approbation, KRAKEN_PROD_DEPLOY_KEY (secret de l'environnement prod).
+    # Une liste explicite de secrets masquerait les secrets d'environnement.
+    secrets: inherit
