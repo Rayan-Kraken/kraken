@@ -1,5 +1,5 @@
 # Workflow réutilisable Kraken : appelé par chaque dépôt de job.
-#   detect → lint-test → build-push (GHCR, tag = SHA) → deploy-dev (DAG dans deployments)
+#   detect → lint-test → build-push (GHCR, tag = SHA) → deploy-dev → deploy-prod (approbation)
 # Il tourne dans le contexte de l'appelant : checkout, github.repository et github.sha
 # sont ceux du dépôt de job ; les permissions viennent de l'appelant.
 # La plateforme (`kraken`) et `deployments` sont cherchés chez le même propriétaire
@@ -14,7 +14,10 @@ on:
         default: "3.12"
     secrets:
       KRAKEN_DEPLOY_KEY:
-        description: Clé SSH privée avec droit d'écriture sur le dépôt deployments
+        description: Clé SSH privée avec droit d'écriture sur le dépôt deployments (dev)
+        required: false
+      KRAKEN_PROD_DEPLOY_KEY:
+        description: Clé de la prod ; normalement un secret de l'environnement prod, pas à passer
         required: false
     outputs:
       image:
@@ -155,26 +158,17 @@ jobs:
       group: kraken-deploy-${{ github.repository }}
       cancel-in-progress: false
     steps:
+      - name: Secret présent
+        env:
+          DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}
+        run: |
+          [ -n "$DEPLOY_KEY" ] || { echo "ERREUR : le secret KRAKEN_DEPLOY_KEY est absent ou n'est pas transmis par l'appelant (secrets:)." >&2; exit 1; }
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/kraken
           ref: ${{ job.workflow_sha }}
           path: ${{ env.KRAKEN_DIR }}
-      - name: Garde-fous
-        env:
-          DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}
-        run: |
-          if [ -z "$DEPLOY_KEY" ]; then
-            echo "ERREUR : le secret KRAKEN_DEPLOY_KEY est absent ou n'est pas transmis par l'appelant (secrets:)." >&2
-            exit 1
-          fi
-          # Relancer un vieux run n'est pas un rollback : on ne déploie que le dernier commit de main.
-          head=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "ERREUR : $GITHUB_SHA n'est pas le dernier commit de main ($head). Pour revenir en arrière, fais un git revert." >&2
-            exit 1
-          fi
       - uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/deployments
@@ -183,44 +177,49 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ inputs.python-version }}
-      - name: Générer le DAG
+      - run: pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
+      - name: Déployer en dev
         env:
           IMAGE: ${{ needs.build-push.outputs.image }}
           JOB_TYPE: ${{ needs.detect.outputs.type }}
+          DEPLOYMENTS_DIR: .deployments
+        run: bash "$KRAKEN_DIR/scripts/deploy.sh" dev
+
+  # La prod attend l'approbation d'un reviewer de l'environnement `prod` (Settings → Environments).
+  # Sa clé (KRAKEN_PROD_DEPLOY_KEY) est un secret d'environnement : il n'est donné au job
+  # qu'après l'approbation, aucun autre job ne peut le lire.
+  deploy-prod:
+    needs: [detect, build-push, deploy-dev]
+    if: github.ref == 'refs/heads/main' && needs.detect.outputs.has-manifest == 'true'
+    runs-on: ubuntu-latest
+    environment: prod
+    concurrency:
+      group: kraken-deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Secret présent
+        env:
+          DEPLOY_KEY: ${{ secrets.KRAKEN_PROD_DEPLOY_KEY }}
         run: |
-          pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
-          job="${GITHUB_REPOSITORY#*/}"
-          python "$KRAKEN_DIR/scripts/render_dag.py" \
-            --manifest kraken.yml \
-            --job "${job,,}" \
-            --type "$JOB_TYPE" \
-            --image "$IMAGE" \
-            --commit "$GITHUB_SHA" \
-            --source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --env dev \
-            --output-dir .deployments/dags
-      - name: Committer dans deployments
-        working-directory: .deployments
-        run: |
-          git config user.name "kraken-ci"
-          git config user.email "kraken-ci@users.noreply.github.com"
-          # Ancien emplacement (un seul DAG par job, Lab 3b) : remplacé par dags/<env>/.
-          job="${GITHUB_REPOSITORY#*/}"
-          git rm -q --ignore-unmatch "dags/${job,,}.py"
-          git add dags
-          if git diff --cached --quiet; then
-            echo "DAG inchangé, rien à déployer."
-            exit 0
-          fi
-          git commit -m "deploy(dev): ${GITHUB_REPOSITORY#*/}@${GITHUB_SHA::7}" \
-                     -m "Source : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" \
-                     -m "Run : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          # Plusieurs jobs peuvent déployer en même temps : chacun ne touche que ses
-          # propres fichiers, un rebase suffit donc si main a avancé entre-temps.
-          for attempt in 1 2 3 4 5; do
-            git push origin HEAD:main && break
-            [ "$attempt" -eq 5 ] && { echo "ERREUR : push vers deployments impossible" >&2; exit 1; }
-            sleep $((attempt * 3))
-            git pull --rebase origin main
-          done
-          git diff --stat HEAD~1 >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$DEPLOY_KEY" ] || { echo "ERREUR : le secret KRAKEN_PROD_DEPLOY_KEY est absent de l'environnement prod." >&2; exit 1; }
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
+          path: ${{ env.KRAKEN_DIR }}
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/deployments
+          ssh-key: ${{ secrets.KRAKEN_PROD_DEPLOY_KEY }}
+          path: .deployments
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+      - run: pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
+      - name: Déployer en prod
+        env:
+          IMAGE: ${{ needs.build-push.outputs.image }}
+          JOB_TYPE: ${{ needs.detect.outputs.type }}
+          DEPLOYMENTS_DIR: .deployments
+        run: bash "$KRAKEN_DIR/scripts/deploy.sh" prod
