@@ -1,5 +1,5 @@
 name: kraken_example
 version: "1.0.0"
-profile: kraken
+profile: kraken_example
 model-paths: ["models"]
 seed-paths: ["seeds"]

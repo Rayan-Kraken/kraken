@@ -1,24 +1,24 @@
-# Image de base ONBUILD pour les jobs dbt (DuckDB). Construite depuis images/ :
-#   docker build -f images/dbt/Dockerfile.base images
+# Image de base ONBUILD pour les jobs dbt (adapter DuckDB), publiée en ghcr.io/<groupe>/kraken-dbt.
+# Se construit seule, sans contexte :  docker build -t kraken-dbt - < images/dbt/Dockerfile.base
+# Un dépôt de job peut alors se contenter d'un Dockerfile :  FROM ghcr.io/<groupe>/kraken-dbt
 FROM python:3.12-slim
 
 ARG DBT_DUCKDB_VERSION=1.9.1
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     OUTPUT_DIR=/app/output \
-    DBT_PROFILES_DIR=/home/app/.dbt
+    DBT_PROFILES_DIR=/app
 
 RUN pip install --no-cache-dir "dbt-duckdb==${DBT_DUCKDB_VERSION}"
 
 WORKDIR /app
 RUN useradd --create-home --uid 1000 app
-COPY dbt/profiles.yml /home/app/.dbt/profiles.yml
 
+# Exécutées au build de l'image enfant, dans le contexte du dépôt de job.
 ONBUILD COPY requirement[s].txt ./
 ONBUILD RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; fi
 ONBUILD COPY --chown=app:app . .
-ONBUILD RUN if [ -f profiles.yml ]; then cp profiles.yml /home/app/.dbt/profiles.yml; fi \
-    && mkdir -p "$OUTPUT_DIR" && chown -R app:app /app /home/app/.dbt
+ONBUILD RUN mkdir -p "$OUTPUT_DIR" && chown app:app /app "$OUTPUT_DIR"
 ONBUILD USER app
 
 CMD ["dbt", "build"]

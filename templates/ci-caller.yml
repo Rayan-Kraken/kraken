@@ -1,9 +1,9 @@
-# À copier dans <dépôt de job>/.github/workflows/ci.yml : c'est tout ce qu'un job a besoin.
-name: ci
+# À copier tel quel dans <dépôt de job>/.github/workflows/ci.yml : c'est tout ce qu'un job doit écrire,
+# avec son manifeste kraken.yml et le secret KRAKEN_DEPLOY_KEY.
+name: kraken
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -13,7 +13,5 @@ permissions:
 jobs:
   kraken:
     uses: Rayan-Kraken/kraken/.github/workflows/kraken.yml@main
-    # inherit : le workflow reçoit KRAKEN_DEPLOY_KEY (secret du dépôt) et, dans le job
-    # deploy-prod après approbation, KRAKEN_PROD_DEPLOY_KEY (secret de l'environnement prod).
-    # Une liste explicite de secrets masquerait les secrets d'environnement.
-    secrets: inherit
+    secrets:
+      KRAKEN_DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}

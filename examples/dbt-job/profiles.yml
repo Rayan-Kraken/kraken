@@ -1,0 +1,7 @@
+kraken_example:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: target/kraken.duckdb
+      threads: 1

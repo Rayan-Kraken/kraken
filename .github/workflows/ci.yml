@@ -1,5 +1,8 @@
-# CI de la plateforme elle-même : tests des scripts, images des 3 types sur les exemples,
-# puis publication des images de base (ONBUILD) sur main.
+# CI de la plateforme elle-même :
+#   lint-test : scripts (ruff, pytest), manifestes des exemples
+#   images    : pour chaque type, image de base sans contexte, image standalone et image
+#               « FROM kraken-<type> » construites et exécutées sur l'exemple ;
+#               sur main, publication des images de base : ghcr.io/<groupe>/kraken-<type>
 name: ci
 
 on:
@@ -29,8 +32,10 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: pytest -q --junitxml=reports/junit.xml
-      - name: Schéma du manifeste valide sur les exemples
+      - name: Manifestes des exemples valides
         run: for m in examples/*/kraken.yml; do python scripts/render_dag.py --check "$m"; done
+      - name: Scripts shell valides
+        run: for s in scripts/*.sh; do bash -n "$s"; done
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -44,25 +49,38 @@ jobs:
       fail-fast: false
       matrix:
         type: [python, dbt, notebook]
+    env:
+      EXAMPLE: examples/${{ matrix.type }}-job
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Détection sur l'exemple
-        run: test "$(python scripts/detect.py examples/${{ matrix.type }}-job)" = "${{ matrix.type }}"
+        run: test "$(python scripts/detect.py "$EXAMPLE")" = "${{ matrix.type }}"
+      - name: Image de base, sans contexte
+        run: |
+          docker build -t "kraken-${{ matrix.type }}" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            - < "images/${{ matrix.type }}/Dockerfile.base"
       - name: Image standalone sur l'exemple, puis exécution
         run: |
-          cp images/.dockerignore examples/${{ matrix.type }}-job/.dockerignore
-          docker build -f images/${{ matrix.type }}/Dockerfile.standalone \
-            --build-context kraken=images -t example-${{ matrix.type }} examples/${{ matrix.type }}-job
-          docker run --rm example-${{ matrix.type }}
-      - name: Image de base (ONBUILD)
-        run: docker build -f images/${{ matrix.type }}/Dockerfile.base -t base-${{ matrix.type }} images
-      - name: Publier l'image de base
+          cp images/.dockerignore "$EXAMPLE/.dockerignore"
+          docker build -f "images/${{ matrix.type }}/Dockerfile.standalone" -t example-standalone "$EXAMPLE"
+          docker run --rm example-standalone
+      - name: Job avec un Dockerfile « FROM kraken-<type> », puis exécution
+        run: |
+          echo "FROM kraken-${{ matrix.type }}" > "$EXAMPLE/Dockerfile"
+          docker build -t example-onbuild "$EXAMPLE"
+          docker run --rm example-onbuild
+      - name: Publier l'image de base (main)
         if: github.ref == 'refs/heads/main'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kraken-${{ matrix.type }}-base"
-          docker tag base-${{ matrix.type }} "$image:$GITHUB_SHA"
-          docker push "$image:$GITHUB_SHA"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kraken-${{ matrix.type }}"
+          # :<sha> pour la traçabilité, :latest pour « FROM ghcr.io/<groupe>/kraken-<type> ».
+          for tag in "$GITHUB_SHA" latest; do
+            docker tag "kraken-${{ matrix.type }}" "$image:$tag"
+            docker push "$image:$tag"
+          done
