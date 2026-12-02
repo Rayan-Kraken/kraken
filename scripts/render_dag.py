@@ -72,6 +72,8 @@ def _describe(error) -> str:
                 f"{field} doit être un entier entre {schema['minimum']} "
                 f"et {schema['maximum']} (reçu {error.instance!r})"
             )
+    if field == "schedule":
+        return f"schedule invalide : {error.instance!r} (attendu : cron à 5 champs ou @daily…)"
     return f"{field} : {error.message}"
 
 
@@ -90,8 +92,28 @@ def load_manifest(path: Path) -> dict:
     if errors:
         raise ManifestError(" ; ".join(_describe(e) for e in errors))
 
+    _check_cron_bounds(data["schedule"])
     defaults = {k: v["default"] for k, v in schema["properties"].items() if "default" in v}
     return {**defaults, "env": {}, **data}
+
+
+# minute, heure, jour du mois, mois, jour de la semaine
+CRON_BOUNDS = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+CRON_TOKEN_RE = re.compile(r"^(\*|\d+(-\d+)?)(/\d+)?$")
+
+
+def _check_cron_bounds(schedule: str) -> None:
+    """Le schéma valide la forme ; ici on vérifie chaque champ et ses bornes."""
+    if schedule.startswith("@"):
+        return
+    for field, (low, high) in zip(schedule.split(" "), CRON_BOUNDS, strict=True):
+        for token in field.split(","):
+            if not CRON_TOKEN_RE.match(token):
+                raise ManifestError(f"schedule invalide : {schedule!r} (champ {token!r})")
+            if any(not low <= int(n) <= high for n in re.findall(r"\d+", token.split("/")[0])):
+                raise ManifestError(
+                    f"schedule invalide : {schedule!r} (valeur hors de {low}-{high})"
+                )
 
 
 def render(manifest: dict, *, job: str, job_type: str, image: str, commit: str,

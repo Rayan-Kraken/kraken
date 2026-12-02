@@ -9,10 +9,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OUTPUT_DIR=/app/output \
     DBT_PROFILES_DIR=/home/app/.dbt
 
-RUN pip install --no-cache-dir "dbt-duckdb==${DBT_DUCKDB_VERSION}"
-
 WORKDIR /app
 RUN useradd --create-home --uid 1000 app
+
+# Le job peut épingler sa version de dbt dans requirements.txt ; sinon, celle de Kraken.
+COPY requirement[s].txt ./
+RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; \
+    else pip install --no-cache-dir "dbt-duckdb==${DBT_DUCKDB_VERSION}"; fi
 COPY --from=kraken --chown=app:app dbt/profiles.yml /home/app/.dbt/profiles.yml
 COPY --chown=app:app . .
 # Un profiles.yml fourni par le job a priorité sur celui de Kraken.

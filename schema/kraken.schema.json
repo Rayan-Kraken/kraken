@@ -4,19 +4,21 @@
   "title": "Manifeste Kraken (kraken.yml d'un dépôt de job)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schedule"],
+  "required": [
+    "schedule"
+  ],
   "properties": {
     "schedule": {
       "description": "Expression cron à 5 champs (UTC) ou preset Airflow (@daily, @hourly…).",
       "type": "string",
-      "pattern": "^(@(once|hourly|daily|weekly|monthly|yearly)|(\\S+\\s+){4}\\S+)$"
+      "pattern": "^(@(once|hourly|daily|weekly|monthly|yearly)|([0-9*/,-]+ ){4}[0-9*/,-]+)$"
     },
     "retries": {
       "description": "Nombre de nouvelles tentatives après un échec.",
       "type": "integer",
       "minimum": 0,
       "maximum": 10,
-      "default": 2
+      "default": 0
     },
     "retry_delay_minutes": {
       "description": "Délai entre deux tentatives, en minutes.",
@@ -30,13 +32,17 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 1440,
-      "default": 30
+      "default": 60
     },
     "env": {
       "description": "Variables d'environnement non sensibles passées au conteneur du job.",
       "type": "object",
-      "propertyNames": { "pattern": "^[A-Z_][A-Z0-9_]*$" },
-      "additionalProperties": { "type": "string" }
+      "propertyNames": {
+        "pattern": "^[A-Z_][A-Z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
     }
   }
 }

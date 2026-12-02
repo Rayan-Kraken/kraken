@@ -55,7 +55,11 @@ case "$TYPE" in
     run_pytest
     ;;
   dbt)
-    pip install -q "dbt-duckdb==${DBT_DUCKDB_VERSION}"
+    if [ -f requirements.txt ]; then
+      pip install -q -r requirements.txt
+    else
+      pip install -q "dbt-duckdb==${DBT_DUCKDB_VERSION}"
+    fi
     profiles_dir="${KRAKEN_DIR}/images/dbt"
     [ -f profiles.yml ] && profiles_dir="."
     export OUTPUT_DIR="${OUTPUT_DIR:-output}"

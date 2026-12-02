@@ -15,8 +15,8 @@ def write(tmp_path, content: str):
 
 def test_defaults_are_applied(tmp_path):
     m = load_manifest(write(tmp_path, 'schedule: "0 6 * * *"\n'))
-    assert m == {"schedule": "0 6 * * *", "retries": 2, "retry_delay_minutes": 5,
-                 "timeout_minutes": 30, "env": {}}
+    assert m == {"schedule": "0 6 * * *", "retries": 0, "retry_delay_minutes": 5,
+                 "timeout_minutes": 60, "env": {}}
 
 
 @pytest.mark.parametrize(
@@ -24,6 +24,9 @@ def test_defaults_are_applied(tmp_path):
     [
         ("retries: 2\n", "schedule"),
         ('schedule: "0 6 * *"\n', "schedule"),
+        ('schedule: "tous les jours à 6h"\n', "schedule invalide"),
+        ('schedule: "0 25 * * *"\n', "hors de 0-23"),
+        ('schedule: "61 6 * * *"\n', "hors de 0-59"),
         ('schedule: "0 6 * * *"\ntimeout_minutes: 0\n',
          "timeout_minutes doit être un entier entre 1 et 1440 (reçu 0)"),
         ('schedule: "0 6 * * *"\nretries: "deux"\n', "retries"),

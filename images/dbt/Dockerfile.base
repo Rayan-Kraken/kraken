@@ -14,6 +14,8 @@ WORKDIR /app
 RUN useradd --create-home --uid 1000 app
 COPY dbt/profiles.yml /home/app/.dbt/profiles.yml
 
+ONBUILD COPY requirement[s].txt ./
+ONBUILD RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; fi
 ONBUILD COPY --chown=app:app . .
 ONBUILD RUN if [ -f profiles.yml ]; then cp profiles.yml /home/app/.dbt/profiles.yml; fi \
     && mkdir -p "$OUTPUT_DIR" && chown -R app:app /app /home/app/.dbt
