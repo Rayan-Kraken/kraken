@@ -78,7 +78,7 @@ Détail dans [architecture.md](architecture.md) ; procédures dans [runbook.md](
 
 Flux : branche courte → PR → checks verts (obligatoires) → review → merge `main` → déploiement automatique.
 
-- **Rulesets** sur `main` de tous les dépôts : PR obligatoire, checks requis (`kraken / lint-test`, `kraken / build-push` ; `lint-test` et `images (<type>)` pour `kraken`), suppression et force-push interdits.
+- **Rulesets** sur `main` de tous les dépôts : PR obligatoire, checks requis (`kraken / detect`, `kraken / lint-test`, `kraken / build-push` ; `lint-test` et `images (<type>)` pour `kraken`), suppression et force-push interdits.
 - **`deployments`** : seule la CI (deploy keys en bypass) pousse sur `main` ; un humain passe par une PR.
 - **Review** : en équipe, 1 approbation d'un autre membre (l'auteur ne peut pas approuver sa propre PR). Le groupe étant composé d'une seule personne, le nombre d'approbations requises est à 0 : la règle est prête à passer à 1 dès qu'un second membre rejoint l'organisation.
 

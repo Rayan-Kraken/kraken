@@ -19,5 +19,5 @@ Chaque run publie l'artefact **`test-report`** (en bas de la page du run, sectio
 
 ## Merge bloqué
 
-Une PR qui casse un test, la porte qualité ou le manifeste ne peut pas être fusionnée : les checks `kraken / lint-test` et `kraken / build-push` sont requis par le ruleset de `main`.
+Une PR qui casse un test, la porte qualité ou le manifeste ne peut pas être fusionnée : les checks `kraken / detect`, `kraken / lint-test` et `kraken / build-push` sont requis par le ruleset de `main`.
 Démonstration : PR « doublon » de `kraken-sample-python` (station Bastide passée de 6 à 5) — `kraken / lint-test` rouge sur `test_integration_station_id_is_unique`, fusion bloquée, `junit-quality.xml` dans l'artefact.

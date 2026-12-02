@@ -4,7 +4,7 @@
 
 1. Branche courte depuis `main` à jour : `git switch main && git pull && git switch -c <branche>`.
 2. Commit, `git push -u origin <branche>`, ouvrir la PR.
-3. Attendre les checks `kraken / lint-test` et `kraken / build-push` (≈ 2 min) ; review ; merge.
+3. Attendre les checks `kraken / detect`, `kraken / lint-test` et `kraken / build-push` (≈ 2 min) ; review ; merge.
 4. Sur `main`, la CI pousse l'image sur GHCR puis le DAG dans `deployments` (commit `deploy(dev): <job>@<sha>`).
 5. git-sync le récupère en ≤ 30 s ; le DAG apparaît dans Airflow (http://localhost:8080).
 
@@ -40,7 +40,7 @@ La CI reconstruit l'image sous le nouveau SHA et redéploie le DAG. Relancer un 
    rm ~/kraken-<job> ~/kraken-<job>.pub
    ```
 5. Pousser sur `main`, puis passer le paquet GHCR `<job>` en **public** (Package settings → Change visibility), sinon Airflow ne peut pas le tirer.
-6. Ruleset sur `main` : PR obligatoire, checks `kraken / lint-test` et `kraken / build-push`.
+6. Ruleset sur `main` : PR obligatoire, checks `kraken / detect`, `kraken / lint-test` et `kraken / build-push`.
 7. Dans Airflow : activer le DAG `<job>-dev` (un nouveau DAG est en pause).
 
 ## Lancer Airflow
@@ -66,3 +66,5 @@ docker compose down                 # arrêt (l'historique SQLite est perdu)
 | Airflow : `unauthorized` au pull | paquet GHCR privé | le passer en public |
 | Airflow : run bloqué en `queued` | DAG en pause | l'activer |
 | `build-push` : scan Trivy en échec | CVE critique corrigeable dans l'image | mettre à jour la dépendance ou l'image de base |
+
+> Pourquoi `kraken / detect` est un check requis : quand `detect` échoue (manifeste invalide, deux types), `lint-test` et `build-push` sont *skipped*, et GitHub considère un check *skipped* comme satisfait. Sans `detect` dans la liste, ces PR seraient fusionnables.
