@@ -17,21 +17,18 @@
       "description": "Nombre de nouvelles tentatives après un échec.",
       "type": "integer",
       "minimum": 0,
-      "maximum": 10,
       "default": 0
     },
     "retry_delay_minutes": {
       "description": "Délai entre deux tentatives, en minutes.",
       "type": "integer",
       "minimum": 1,
-      "maximum": 1440,
       "default": 5
     },
     "timeout_minutes": {
       "description": "Durée maximale d'une exécution, en minutes.",
       "type": "integer",
       "minimum": 1,
-      "maximum": 1440,
       "default": 60
     },
     "env": {

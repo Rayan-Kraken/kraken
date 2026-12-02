@@ -69,8 +69,8 @@ def _describe(error) -> str:
         schema = error.schema
         if schema.get("type") == "integer" and "minimum" in schema:
             return (
-                f"{field} doit être un entier entre {schema['minimum']} "
-                f"et {schema['maximum']} (reçu {error.instance!r})"
+                f"{field} doit être un entier >= {schema['minimum']} "
+                f"(reçu {error.instance!r})"
             )
     if field == "schedule":
         return f"schedule invalide : {error.instance!r} (attendu : cron à 5 champs ou @daily…)"
