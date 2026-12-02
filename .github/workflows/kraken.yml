@@ -16,9 +16,6 @@ on:
       KRAKEN_DEPLOY_KEY:
         description: Clé SSH privée avec droit d'écriture sur le dépôt deployments (dev)
         required: false
-      KRAKEN_PROD_DEPLOY_KEY:
-        description: Clé de la prod ; normalement un secret de l'environnement prod, pas à passer
-        required: false
     outputs:
       image:
         description: Image poussée, épinglée par digest
@@ -187,14 +184,15 @@ jobs:
 
   # La prod attend l'approbation d'un reviewer de l'environnement `prod` (Settings → Environments).
   # Sa clé (KRAKEN_PROD_DEPLOY_KEY) est un secret d'environnement : il n'est donné au job
-  # qu'après l'approbation, aucun autre job ne peut le lire.
+  # qu'après l'approbation, aucun autre job ne peut le lire. Il ne doit PAS être déclaré
+  # dans `on.workflow_call.secrets` : la déclaration (vide) masquerait le secret d'environnement.
   deploy-prod:
     needs: [detect, build-push, deploy-dev]
     if: github.ref == 'refs/heads/main' && needs.detect.outputs.has-manifest == 'true'
     runs-on: ubuntu-latest
     environment: prod
     concurrency:
-      group: kraken-deploy-${{ github.repository }}
+      group: kraken-deploy-prod-${{ github.repository }}
       cancel-in-progress: false
     steps:
       - name: Secret présent
