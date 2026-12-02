@@ -1,4 +1,4 @@
-# Stratégie d'intégration continue — Kraken (v1)
+# Stratégie d'intégration continue — Kraken (v2)
 
 ## 1. Le besoin
 
@@ -55,24 +55,32 @@ L'équipe data déploie ses jobs à la main : image construite sur un portable, 
 
 ## 5. Choix d'architecture
 
-- **Workflow réutilisable** `kraken/.github/workflows/kraken.yml` : `detect → lint-test → build-push → deploy-dev`. Un dépôt de job n'a qu'un `ci.yml` de 15 lignes (`templates/ci-caller.yml`) et un manifeste `kraken.yml`.
-- **Détection** (`scripts/detect.py`) : exactement un type parmi python (`requirements.txt` + `app/main.py`), dbt (`dbt_project.yml`), notebook (`main.ipynb`) ; sinon erreur explicite et CI rouge.
-- **Images** : `images/<type>/Dockerfile.standalone` (job sans Dockerfile) et `Dockerfile.base` (ONBUILD, publiée sur GHCR). Base `python:3.12-slim`, dépendances avant le code (cache), utilisateur non-root, configuration par variables d'environnement, sortie dans `OUTPUT_DIR`. Un job peut fournir son propre `Dockerfile`, qui a priorité.
-- **Quality gates** : ruff + pytest (python, notebook), validation `nbformat` (notebook), `dbt build` avec tests de données (dbt), validation du manifeste par JSON Schema (`schema/kraken.schema.json`), rapports en artefact même en cas d'échec, `main` protégée (PR + checks + 1 review).
-- **Traçabilité** : image taguée par SHA, labels OCI `revision` et `source` ; le DAG référence l'image **par digest** (`@sha256:`) et porte le tag `commit:<sha>`.
-- **Déploiement GitOps (pull)** : la CI écrit `dags/<env>/<job>-<env>.py` dans `deployments` avec une **deploy key** limitée à ce dépôt ; Airflow le lit via git-sync en lecture seule. Rollback = `git revert` dans le dépôt de job (le manifeste est la source de vérité).
-- **Garde-fous** : un vieux run relancé ne peut pas redéployer (seul le dernier commit de `main` est déployé), `concurrency` sérialise les déploiements d'un même job.
+Détail dans [architecture.md](architecture.md) ; procédures dans [runbook.md](runbook.md).
+
+- **Organisation GitHub `Rayan-Kraken`**, tous dépôts publics : protection de branches, workflow réutilisable et GHCR gratuits.
+- **Workflow réutilisable** `kraken/.github/workflows/kraken.yml` : `detect → lint-test → build-push → deploy`. Un dépôt de job n'écrit qu'un `ci.yml` de 15 lignes (`templates/ci-caller.yml`) et un manifeste `kraken.yml`. Les scripts sont lus à la version exacte du workflow appelé (`job.workflow_sha`) : un changement de la plateforme s'applique à tous les jobs au même moment, sans mélange de versions.
+- **Une seule source de vérité par étape** : les scripts (`detect.py`, `lint_test.sh`, `quality_gate.sh`, `render_dag.py`, `deploy.sh`) contiennent la logique ; le YAML ne fait que les enchaîner. Les mêmes commandes tournent en local et en CI.
+- **Détection** : exactement un type parmi python, dbt, notebook ; sinon erreur explicite qui liste les types trouvés.
+- **Images** : `Dockerfile.standalone` (job sans Dockerfile) et `Dockerfile.base` (ONBUILD, publiée en `ghcr.io/rayan-kraken/kraken-<type>`). Base officielle `python:3.12-slim`, non-root, dépendances avant le code, sans cache pip.
+- **Quality gates** (tous bloquants, checks requis par les rulesets) : lint (ruff / sqlfluff / nbqa ruff), tests (pytest / `dbt build` / papermill), validation du manifeste (JSON Schema), porte qualité des données (`tests/test_quality.py`), scan Trivy des CVE critiques. Rapports en artefact même en cas d'échec.
+- **Traçabilité** : image taguée par SHA, labels OCI `revision` et `source` ; DAG épinglé **par digest** et portant le tag `commit:<sha>` ; chaque commit de `deployments` renvoie au run qui l'a produit.
+- **Déploiement GitOps (pull)** : la CI écrit `dags/dev/<job>-dev.py` dans `deployments` avec une deploy key limitée à ce dépôt (une clé par dépôt de job, révocable seule) ; Airflow le lit via git-sync en lecture seule. Deux déploiements simultanés : rebase + retry. Rollback = `git revert` dans le dépôt de job.
+- **Garde-fous** : seul le dernier commit de `main` est déployé (un vieux run relancé est refusé) ; `concurrency` sérialise les déploiements d'un même job.
 
 ## 6. Modèle de collaboration
 
 | Rôle | Responsabilités dans Kraken |
 |---|---|
 | Dev | code du job, tests unitaires, Dockerfile éventuel |
-| Data engineer | manifeste `kraken.yml` (planification), tests de données dbt |
-| Plateforme | dépôt `kraken` : workflow, images, scripts, schéma, Airflow, secrets |
+| Data engineer | manifeste `kraken.yml` (planification), tests de données (dbt, porte qualité) |
+| Plateforme | dépôt `kraken` : workflow, images, scripts, schéma, Airflow, secrets et deploy keys |
 | Qualité | gates, revues de PR, critères d'acceptation |
 
-Flux : branche courte → PR → checks verts → review → merge `main` → déploiement automatique.
+Flux : branche courte → PR → checks verts (obligatoires) → review → merge `main` → déploiement automatique.
+
+- **Rulesets** sur `main` de tous les dépôts : PR obligatoire, checks requis (`kraken / lint-test`, `kraken / build-push` ; `lint-test` et `images (<type>)` pour `kraken`), suppression et force-push interdits.
+- **`deployments`** : seule la CI (deploy keys en bypass) pousse sur `main` ; un humain passe par une PR.
+- **Review** : en équipe, 1 approbation d'un autre membre (l'auteur ne peut pas approuver sa propre PR). Le groupe étant composé d'une seule personne, le nombre d'approbations requises est à 0 : la règle est prête à passer à 1 dès qu'un second membre rejoint l'organisation.
 
 ## 7. Sources
 
@@ -83,4 +91,5 @@ Flux : branche courte → PR → checks verts → review → merge `main` → d�
 - Airflow — DockerOperator : https://airflow.apache.org/docs/apache-airflow-providers-docker/stable/
 - Kestra : https://kestra.io/docs — Dagster : https://docs.dagster.io/
 - git-sync : https://github.com/kubernetes/git-sync
+- Trivy : https://trivy.dev/latest/docs/ — sqlfluff : https://docs.sqlfluff.com/ — nbQA : https://nbqa.readthedocs.io/ — papermill : https://papermill.readthedocs.io/
 - CNCF Landscape : https://landscape.cncf.io/

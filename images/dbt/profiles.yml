@@ -1,9 +1,0 @@
-# Profil par défaut fourni par Kraken (utilisé si le dépôt de job n'a pas de profiles.yml).
-# Le dbt_project.yml du job doit déclarer `profile: kraken`.
-kraken:
-  target: local
-  outputs:
-    local:
-      type: duckdb
-      path: "{{ env_var('OUTPUT_DIR', 'output') }}/kraken.duckdb"
-      threads: 1

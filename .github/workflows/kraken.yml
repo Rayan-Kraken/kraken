@@ -1,9 +1,15 @@
-# Workflow réutilisable Kraken : appelé par chaque dépôt de job.
-#   detect → lint-test → build-push (GHCR, tag = SHA) → deploy-dev → deploy-prod (approbation)
-# Il tourne dans le contexte de l'appelant : checkout, github.repository et github.sha
+# Workflow réutilisable Kraken, appelé par chaque dépôt de job (voir templates/ci-caller.yml).
+#
+#   detect → lint-test (lint, tests, porte qualité) → build-push (scan Trivy, GHCR :sha) → deploy
+#
+# Il tourne dans le contexte de l'appelant : checkout, github.repository, github.sha et github.ref
 # sont ceux du dépôt de job ; les permissions viennent de l'appelant.
-# La plateforme (`kraken`) et `deployments` sont cherchés chez le même propriétaire
-# (l'organisation) ; les scripts sont pris dans la version exacte du workflow appelé.
+# La plateforme (`kraken`) et `deployments` sont cherchés chez le même propriétaire (l'organisation),
+# et les scripts sont pris à la version exacte de ce workflow (job.workflow_sha).
+#
+# Pull request : detect, lint, tests, build — ni push, ni déploiement.
+# main         : en plus, push GHCR puis deploy (si le dépôt contient un kraken.yml).
+# Un échec à n'importe quelle étape arrête la suite : ni image publiée, ni déploiement.
 name: kraken
 
 on:
@@ -14,15 +20,16 @@ on:
         default: "3.12"
     secrets:
       KRAKEN_DEPLOY_KEY:
-        description: Clé SSH privée avec droit d'écriture sur le dépôt deployments (dev)
+        description: Clé SSH privée de la deploy key (écriture) du dépôt deployments
         required: false
     outputs:
       image:
-        description: Image poussée, épinglée par digest
+        description: Image poussée, épinglée par digest (vide hors main)
         value: ${{ jobs.build-push.outputs.image }}
 
 env:
   KRAKEN_DIR: .kraken
+  TRIVY_VERSION: "0.58.1"
 
 jobs:
   detect:
@@ -49,7 +56,8 @@ jobs:
         run: |
           echo "has-dockerfile=$([ -f Dockerfile ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "has-manifest=$([ -f kraken.yml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - name: Valider le manifeste kraken.yml
+      # Gate : un manifeste invalide fait échouer detect, donc lint-test et build-push (checks requis).
+      - name: Valider le manifeste (schema/kraken.schema.json)
         if: steps.files.outputs.has-manifest == 'true'
         run: |
           pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
@@ -76,8 +84,19 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ inputs.python-version }}
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ needs.detect.outputs.type }}-${{ hashFiles('requirements*.txt') }}
+          restore-keys: pip-${{ needs.detect.outputs.type }}-
       - name: Lint et tests (${{ needs.detect.outputs.type }})
         run: bash "$KRAKEN_DIR/scripts/lint_test.sh" "${{ needs.detect.outputs.type }}" "$KRAKEN_DIR"
+      # Bonus « contrôles de qualité des données » : la porte contrôle la sortie du job.
+      - name: Porte qualité (si le dépôt de job en a une)
+        if: needs.detect.outputs.type == 'python'
+        run: bash "$KRAKEN_DIR/scripts/quality_gate.sh"
+      # Preuves d'exécution : JUnit (python), notebook exécuté (notebook), run_results.json (dbt).
       - name: Publier les rapports
         if: always()
         uses: actions/upload-artifact@v7
@@ -105,6 +124,7 @@ jobs:
         run: |
           # GHCR refuse les majuscules.
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          # Dockerfile du job (FROM ghcr.io/<groupe>/kraken-<type>) s'il existe, sinon l'image standalone.
           if [ "$HAS_DOCKERFILE" = "true" ]; then
             echo "DOCKERFILE=Dockerfile" >> "$GITHUB_ENV"
           else
@@ -117,6 +137,26 @@ jobs:
             cp "$KRAKEN_DIR/images/.dockerignore" .dockerignore
           fi
       - uses: docker/setup-buildx-action@v3
+      - name: Build (image locale pour le scan)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ env.DOCKERFILE }}
+          load: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            io.kraken.job-type=${{ needs.detect.outputs.type }}
+          cache-from: type=gha,scope=${{ github.repository }}
+          cache-to: type=gha,mode=max,scope=${{ github.repository }}
+      # Bonus « scan Trivy comme gate bloquant » : une CVE critique corrigeable bloque l'image.
+      - name: Scan Trivy (gate bloquant)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            "aquasec/trivy:${TRIVY_VERSION}" image --quiet --scanners vuln \
+            --severity CRITICAL --ignore-unfixed --exit-code 1 \
+            "$IMAGE:$GITHUB_SHA"
       - name: Connexion à GHCR
         if: github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
@@ -124,33 +164,32 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build (et push sur main)
-        id: build
+      - name: Push GHCR (main uniquement)
+        id: push
+        if: github.ref == 'refs/heads/main'
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ env.DOCKERFILE }}
-          build-contexts: kraken=${{ env.KRAKEN_DIR }}/images
-          push: ${{ github.ref == 'refs/heads/main' }}
+          push: true
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             io.kraken.job-type=${{ needs.detect.outputs.type }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ github.repository }}
       - name: Référence de l'image
         id: ref
         if: github.ref == 'refs/heads/main'
         run: |
-          echo "image=$IMAGE@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
-          echo "Image : \`$IMAGE@${{ steps.build.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "image=$IMAGE@${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
+          echo "Image : \`$IMAGE:$GITHUB_SHA\` (\`${{ steps.push.outputs.digest }}\`)" >> "$GITHUB_STEP_SUMMARY"
 
-  deploy-dev:
+  deploy:
     needs: [detect, build-push]
     if: github.ref == 'refs/heads/main' && needs.detect.outputs.has-manifest == 'true'
     runs-on: ubuntu-latest
-    # Deux déploiements du même job ne se croisent jamais.
+    # Deux déploiements du même job ne se croisent jamais ; entre jobs, rebase + retry (deploy.sh).
     concurrency:
       group: kraken-deploy-${{ github.repository }}
       cancel-in-progress: false
@@ -175,49 +214,9 @@ jobs:
         with:
           python-version: ${{ inputs.python-version }}
       - run: pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
-      - name: Déployer en dev
+      - name: Générer le DAG et le pousser dans deployments
         env:
           IMAGE: ${{ needs.build-push.outputs.image }}
           JOB_TYPE: ${{ needs.detect.outputs.type }}
           DEPLOYMENTS_DIR: .deployments
         run: bash "$KRAKEN_DIR/scripts/deploy.sh" dev
-
-  # La prod attend l'approbation d'un reviewer de l'environnement `prod` (Settings → Environments).
-  # Sa clé (KRAKEN_PROD_DEPLOY_KEY) est un secret d'environnement : il n'est donné au job
-  # qu'après l'approbation, aucun autre job ne peut le lire. Il ne doit PAS être déclaré
-  # dans `on.workflow_call.secrets` : la déclaration (vide) masquerait le secret d'environnement.
-  deploy-prod:
-    needs: [detect, build-push, deploy-dev]
-    if: github.ref == 'refs/heads/main' && needs.detect.outputs.has-manifest == 'true'
-    runs-on: ubuntu-latest
-    environment: prod
-    concurrency:
-      group: kraken-deploy-prod-${{ github.repository }}
-      cancel-in-progress: false
-    steps:
-      - name: Secret présent
-        env:
-          DEPLOY_KEY: ${{ secrets.KRAKEN_PROD_DEPLOY_KEY }}
-        run: |
-          [ -n "$DEPLOY_KEY" ] || { echo "ERREUR : le secret KRAKEN_PROD_DEPLOY_KEY est absent de l'environnement prod." >&2; exit 1; }
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ github.repository_owner }}/kraken
-          ref: ${{ job.workflow_sha }}
-          path: ${{ env.KRAKEN_DIR }}
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ github.repository_owner }}/deployments
-          ssh-key: ${{ secrets.KRAKEN_PROD_DEPLOY_KEY }}
-          path: .deployments
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ inputs.python-version }}
-      - run: pip install -q -r "$KRAKEN_DIR/scripts/requirements.txt"
-      - name: Déployer en prod
-        env:
-          IMAGE: ${{ needs.build-push.outputs.image }}
-          JOB_TYPE: ${{ needs.detect.outputs.type }}
-          DEPLOYMENTS_DIR: .deployments
-        run: bash "$KRAKEN_DIR/scripts/deploy.sh" prod
