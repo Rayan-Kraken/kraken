@@ -2,23 +2,13 @@
 #   detect → lint-test → build-push (GHCR, tag = SHA) → deploy-dev (DAG dans deployments)
 # Il tourne dans le contexte de l'appelant : checkout, github.repository et github.sha
 # sont ceux du dépôt de job ; les permissions viennent de l'appelant.
+# La plateforme (`kraken`) et `deployments` sont cherchés chez le même propriétaire
+# (l'organisation) ; les scripts sont pris dans la version exacte du workflow appelé.
 name: kraken
 
 on:
   workflow_call:
     inputs:
-      kraken-repo:
-        description: Dépôt de la plateforme (scripts, images, schéma)
-        type: string
-        default: Rxyan1/Kraken-repo
-      kraken-ref:
-        description: Version de la plateforme à utiliser
-        type: string
-        default: main
-      deployments-repo:
-        description: Dépôt GitOps lu par Airflow (git-sync)
-        type: string
-        default: Rxyan1/deployments
       python-version:
         type: string
         default: "3.12"
@@ -45,8 +35,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.kraken-repo }}
-          ref: ${{ inputs.kraken-ref }}
+          repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
           path: ${{ env.KRAKEN_DIR }}
       - uses: actions/setup-python@v7
         with:
@@ -80,8 +70,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.kraken-repo }}
-          ref: ${{ inputs.kraken-ref }}
+          repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
           path: ${{ env.KRAKEN_DIR }}
       - uses: actions/setup-python@v7
         with:
@@ -105,8 +95,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.kraken-repo }}
-          ref: ${{ inputs.kraken-ref }}
+          repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
           path: ${{ env.KRAKEN_DIR }}
       - name: Préparer le build
         env:
@@ -168,8 +158,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.kraken-repo }}
-          ref: ${{ inputs.kraken-ref }}
+          repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
           path: ${{ env.KRAKEN_DIR }}
       - name: Garde-fous
         env:
@@ -187,7 +177,7 @@ jobs:
           fi
       - uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.deployments-repo }}
+          repository: ${{ github.repository_owner }}/deployments
           ssh-key: ${{ secrets.KRAKEN_DEPLOY_KEY }}
           path: .deployments
       - uses: actions/setup-python@v7

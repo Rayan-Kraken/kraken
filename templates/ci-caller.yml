@@ -12,6 +12,6 @@ permissions:
 
 jobs:
   kraken:
-    uses: Rxyan1/Kraken-repo/.github/workflows/kraken.yml@main
+    uses: Rayan-Kraken/kraken/.github/workflows/kraken.yml@main
     secrets:
       KRAKEN_DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}

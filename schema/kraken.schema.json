@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Rxyan1/Kraken-repo/schema/kraken.schema.json",
+  "$id": "https://github.com/Rayan-Kraken/kraken/schema/kraken.schema.json",
   "title": "Manifeste Kraken (kraken.yml d'un dépôt de job)",
   "type": "object",
   "additionalProperties": false,

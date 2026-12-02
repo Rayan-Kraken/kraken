@@ -6,7 +6,7 @@ services:
     image: registry.k8s.io/git-sync/git-sync:v4.5.0
     restart: unless-stopped
     environment:
-      GITSYNC_REPO: ${DEPLOYMENTS_REPO:-https://github.com/Rxyan1/deployments}
+      GITSYNC_REPO: ${DEPLOYMENTS_REPO:-https://github.com/Rayan-Kraken/deployments}
       GITSYNC_REF: main
       GITSYNC_PERIOD: 30s
       GITSYNC_ROOT: /git
